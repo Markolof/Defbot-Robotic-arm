@@ -1,0 +1,158 @@
+import cv2
+import numpy as np
+import ipywidgets.widgets as widgets
+import IPython.display as display
+from copy import deepcopy
+
+color_hsv = {
+    "red":    ((0,   43,  46),  (10,  255, 255)),
+    "green":  ((35,  43,  46),  (77,  255, 255)),
+    "blue":   ((100, 43,  46),  (124, 255, 255)),
+    "yellow": ((20,  43,  46),  (34,  255, 255))
+}
+
+HSV_learned = {}
+
+
+def get_image(w, h, contrast, brightness):
+    def bgr8_to_jpeg(value):
+        return bytes(cv2.imencode('.jpg', value)[1])
+    image = cv2.VideoCapture(0)
+    ret, frame = image.read()
+    frame = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+    frame[:, :, 2] = np.clip(contrast * frame[:, :, 2] + brightness, 0, 255)
+    frame = cv2.cvtColor(frame, cv2.COLOR_HSV2BGR)
+    image_widget = widgets.Image(format='jpeg', width=w, height=h)
+    image_widget.value = bgr8_to_jpeg(frame)
+    display.display(image_widget)
+    image.release()
+    return frame
+
+
+def learn_color(img):
+    H = []
+    S = []
+    V = []
+    img = cv2.resize(img, (640, 480))
+    HSV = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    cv2.rectangle(img, (290, 190), (350, 250), (0, 255, 0), 2)
+    for i in range(290, 350):
+        for j in range(190, 250):
+            H.append(HSV[j, i][0])
+            S.append(HSV[j, i][1])
+            V.append(HSV[j, i][2])
+    H_min = min(H); H_max = max(H)
+    S_min = min(S); S_max = max(S)
+    V_min = min(V); V_max = max(V)
+    if H_max + 2 > 179: H_max = 179
+    else: H_max += 2
+    if H_min - 2 < 0: H_min = 0
+    else: H_min -= 2
+    if S_min - 15 < 0: S_min = 0
+    else: S_min -= 15
+    if V_min - 15 < 0: V_min = 0
+    else: V_min -= 15
+    S_max = 255; V_max = 255
+    HSV_learned['lower'] = (int(H_min), int(S_min), int(V_min))
+    HSV_learned['upper'] = (int(H_max), int(S_max), int(V_max))
+    cv2.putText(img, "OK!!!", (290, 270), cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+    return img, HSV_learned
+
+
+def get_color(img):
+    H = []
+    color_name = {}
+    img = cv2.resize(img, (640, 480))
+    HSV = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    cv2.rectangle(img, (280, 180), (360, 260), (0, 255, 0), 2)
+    for i in range(280, 360):
+        for j in range(180, 260):
+            H.append(HSV[j, i][0])
+    H_min = min(H)
+    H_max = max(H)
+    if H_min >= 0 and H_max <= 10:
+        color_name['name'] = 'red'
+    elif H_min >= 20 and H_max <= 34:
+        color_name['name'] = 'yellow'
+    elif H_min >= 35 and H_max <= 78:
+        color_name['name'] = 'green'
+    elif H_min >= 100 and H_max <= 124:
+        color_name['name'] = 'blue'
+    else:
+        color_name['name'] = 'unknown'
+    return img, color_name
+
+
+def detect_yellow_robust(img, use_learned=False):
+    img = cv2.resize(img, (640, 480))
+    img = cv2.GaussianBlur(img, (5, 5), 0)
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    if use_learned and HSV_learned:
+        mask1 = cv2.inRange(hsv, np.array(HSV_learned['lower']), np.array(HSV_learned['upper']))
+    else:
+        mask1 = cv2.inRange(hsv, np.array([20, 43, 46]), np.array([34, 255, 255]))
+    mask2 = cv2.inRange(hsv, np.array([15, 50, 180]), np.array([40, 255, 255]))
+    mask = cv2.bitwise_or(mask1, mask2)
+    mask = cv2.erode(mask, None, iterations=2)
+    mask = cv2.dilate(mask, None, iterations=2)
+    mask = cv2.GaussianBlur(mask, (5, 5), 0)
+    cnts = cv2.findContours(mask.copy(), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[-2]
+    blocks = []
+    for cnt in cnts:
+        area = cv2.contourArea(cnt)
+        if area < 500:
+            continue
+        (cx, cy), radius = cv2.minEnclosingCircle(cnt)
+        if radius > 10:
+            x, y, w, h = cv2.boundingRect(cnt)
+            cv2.rectangle(img, (x, y), (x + w, y + h), (0, 255, 0), 2)
+            cv2.putText(img, "yellow", (x, y - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+            blocks.append({'cx': int(cx), 'cy': int(cy), 'area': area})
+    blocks.sort(key=lambda b: b['area'], reverse=True)
+    def bgr8_to_jpeg(value):
+        return bytes(cv2.imencode('.jpg', value)[1])
+    image_widget = widgets.Image(format='jpeg', width=640, height=480)
+    image_widget.value = bgr8_to_jpeg(img)
+    display.display(image_widget)
+    return blocks
+
+
+def detect_all_colors(img):
+    results = []
+    img = cv2.resize(img, (640, 480))
+    img = cv2.GaussianBlur(img, (5, 5), 0)
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    for color_name, (lower, upper) in color_hsv.items():
+        mask = cv2.inRange(hsv, np.array(lower), np.array(upper))
+        mask = cv2.erode(mask, None, iterations=2)
+        mask = cv2.dilate(mask, None, iterations=2)
+        cnts = cv2.findContours(mask.copy(), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[-2]
+        for cnt in cnts:
+            area = cv2.contourArea(cnt)
+            if area < 500:
+                continue
+            (cx, cy), radius = cv2.minEnclosingCircle(cnt)
+            if radius > 10:
+                x, y, w, h = cv2.boundingRect(cnt)
+                cv2.rectangle(img, (x, y), (x + w, y + h), (0, 255, 0), 2)
+                cv2.putText(img, color_name, (x, y - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+                results.append({'color': color_name, 'cx': int(cx), 'cy': int(cy), 'area': area})
+    results.sort(key=lambda b: b['area'], reverse=True)
+    def bgr8_to_jpeg(value):
+        return bytes(cv2.imencode('.jpg', value)[1])
+    image_widget = widgets.Image(format='jpeg', width=640, height=480)
+    image_widget.value = bgr8_to_jpeg(img)
+    display.display(image_widget)
+    return results
+
+
+def pixel_to_world(cx, cy, img_w, img_h, cam_height_cm=40.0,
+                   fov_h_deg=60.0, fov_v_deg=45.0,
+                   arm_offset_x=0.0, arm_offset_y=5.0):
+    nx = (cx - img_w / 2) / img_w
+    ny = (cy - img_h / 2) / img_h
+    span_x = 2 * cam_height_cm * np.tan(np.deg2rad(fov_h_deg / 2))
+    span_y = 2 * cam_height_cm * np.tan(np.deg2rad(fov_v_deg / 2))
+    world_x = nx * span_x + arm_offset_x
+    world_y = -ny * span_y + arm_offset_y
+    return round(world_x, 2), round(world_y, 2)
