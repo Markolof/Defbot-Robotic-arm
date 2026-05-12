@@ -1,0 +1,24 @@
+# Step 1 — calibrate each color
+img = od.get_image(640, 480, 1.0, 10)
+od.learn_color_named(img, "blue")
+
+img = od.get_image(640, 480, 1.0, 10)
+od.learn_color_named(img, "red")
+
+img = od.get_image(640, 480, 1.0, 10)
+od.learn_color_named(img, "green")
+
+img = od.get_image(640, 480, 1.0, 10)
+od.learn_color_named(img, "yellow")
+
+# Step 2 — detect using hardcoded ranges
+img = od.get_image(640, 480, 1.0, 10)
+all_blocks = od.detect_all_colors(img)
+for b in all_blocks:
+    print(b['color'], b['cx'], b['cy'])
+
+# Step 3 — detect using calibrated ranges
+img = od.get_image(640, 480, 1.0, 10)
+calibrated_blocks = od.detect_all_calibrated(img)
+for b in calibrated_blocks:
+    print(b['color'], b['cx'], b['cy'])
